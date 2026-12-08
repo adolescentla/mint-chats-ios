@@ -1,0 +1,563 @@
+name: Build Mint Chats for iPhone
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.build-request/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode 27.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_27.1.app/Contents/Developer ]]; then
+            sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
+          fi
+          xcodebuild -version
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.1"
+      - name: Prepare Mint Chats sources
+        shell: bash
+        run: |
+          cat > build.py <<'MINT_BUILD_PY'
+          """Build the pinned Mint Chats overlay on a macOS runner."""
+          import json
+          import os
+          from pathlib import Path
+          import plistlib
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import zipfile
+
+          ROOT = Path(__file__).resolve().parent
+          UPSTREAM = "https://github.com/TelegramMessenger/Telegram-iOS.git"
+          REVISION = "4334a025cfdfcbf10ed5d98d5f07914797e7c19f"
+          RULES_REVISION = "485016eb5b0948cc17307064e7977a6d68e94046"
+          BUNDLE_ID = "app.mintchats.client"
+
+
+          def run(*arguments, cwd):
+              subprocess.run(arguments, cwd=cwd, check=True)
+
+
+          def output(*arguments, cwd):
+              return subprocess.check_output(arguments, cwd=cwd, text=True).strip()
+
+
+          def enable_unsigned_packaging(source):
+              rules = source / "build-system/bazel-rules/rules_apple"
+              if output("git", "rev-parse", "HEAD", cwd=rules) != RULES_REVISION:
+                  raise SystemExit("Unexpected rules_apple revision.")
+
+              path = rules / "apple/internal/ios_rules.bzl"
+              original = path.read_text()
+              profile_partial = (
+                  "    if platform_prerequisites.platform.is_device:\n"
+                  "        processor_partials.append(\n"
+                  "            partials.provisioning_profile_partial("
+              )
+              if original.count(profile_partial) != 6:
+                  raise SystemExit("Unexpected provisioning rule layout.")
+              conditional = profile_partial.replace(
+                  ".is_device:", '.is_device and "mint_unsigned_packaging" not in features:'
+              )
+              path.write_text(original.replace(profile_partial, conditional))
+
+              with (source / ".bazelrc").open("a") as rc:
+                  rc.write("\nbuild --//Telegram:disableProvisioningProfiles\n")
+                  rc.write("build --features=mint_unsigned_packaging --features=disable_legacy_signing\n")
+
+
+          def verify_ipa(path):
+              with zipfile.ZipFile(path) as archive:
+                  info = plistlib.loads(archive.read("Payload/Telegram.app/Info.plist"))
+                  if info["CFBundleIdentifier"] != BUNDLE_ID or info["CFBundleDisplayName"] != "Mint Chats":
+                      raise ValueError("Unexpected app identity.")
+                  with archive.open("Payload/Telegram.app/" + info["CFBundleExecutable"]) as binary:
+                      if binary.read(8) != bytes.fromhex("cffaedfe0c000001"):
+                          raise ValueError("Expected a device arm64 Mach-O executable.")
+                  if "Payload/Telegram.app/embedded.mobileprovision" in archive.namelist():
+                      raise ValueError("The distributable must be prepared for signing on the device.")
+
+
+          def main():
+              if sys.platform != "darwin":
+                  raise SystemExit("Use a macOS runner with Xcode 27.1.")
+              api_id = os.environ.get("TELEGRAM_API_ID", "")
+              api_hash = os.environ.get("TELEGRAM_API_HASH", "")
+              if not re.fullmatch(r"[1-9][0-9]*", api_id) or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+                  raise SystemExit("Set the TELEGRAM_API_ID and TELEGRAM_API_HASH repository secrets.")
+
+              source = ROOT / "telegram-ios"
+              source.mkdir()
+              run("git", "init", "--quiet", cwd=source)
+              run("git", "remote", "add", "origin", UPSTREAM, cwd=source)
+              run("git", "fetch", "--depth=1", "origin", REVISION, cwd=source)
+              run("git", "checkout", "--detach", "FETCH_HEAD", cwd=source)
+              patch = ROOT / "telegram-ios.patch"
+              run("git", "apply", "--check", str(patch), cwd=source)
+              run("git", "apply", str(patch), cwd=source)
+              try:
+                  run("git", "submodule", "update", "--init", "--recursive", "--jobs=6", "--depth=1", cwd=source)
+              except subprocess.CalledProcessError:
+                  run("git", "submodule", "update", "--init", "--recursive", "--jobs=6", cwd=source)
+              enable_unsigned_packaging(source)
+
+              template = source / "build-system/template_minimal_development_configuration.json"
+              configuration = json.loads(template.read_text())
+              configuration.update(
+                  bundle_id=BUNDLE_ID,
+                  api_id=api_id,
+                  api_hash=api_hash,
+                  team_id="MINTBUILD0",
+                  app_specific_url_scheme="mintchats",
+                  is_internal_build="false",
+              )
+              config_path = Path(os.environ["RUNNER_TEMP"]) / "mint-build.json"
+              config_path.touch(mode=0o600, exist_ok=False)
+              try:
+                  config_path.write_text(json.dumps(configuration))
+                  run(
+                      sys.executable, "-u", "build-system/Make/Make.py",
+                      "build", "--configurationPath=" + str(config_path),
+                      "--xcodeManagedCodesigning", "--configuration=release_arm64",
+                      "--buildNumber=" + os.environ.get("GITHUB_RUN_NUMBER", "1"),
+                      cwd=source,
+                  )
+              finally:
+                  config_path.unlink(missing_ok=True)
+
+              ipa = source / "bazel-bin/Telegram/Telegram.ipa"
+              verify_ipa(ipa)
+              destination = ROOT / "dist"
+              destination.mkdir(exist_ok=True)
+              shutil.copyfile(ipa, destination / "Mint-Chats.ipa")
+
+
+          if __name__ == "__main__":
+              main()
+          MINT_BUILD_PY
+          cat > telegram-ios.patch <<'MINT_IOS_PATCH'
+          diff --git a/Telegram/BUILD b/Telegram/BUILD
+          index 5092781..fe7cf9d 100644
+          --- a/Telegram/BUILD
+          +++ b/Telegram/BUILD
+          @@ -1803,7 +1803,7 @@ plist_fragment(
+               <key>CFBundleDevelopmentRegion</key>
+               <string>en</string>
+               <key>CFBundleDisplayName</key>
+          -    <string>Telegram</string>
+          +    <string>Mint Chats</string>
+               <key>CFBundleIdentifier</key>
+               <string>{telegram_bundle_id}</string>
+               <key>CFBundleName</key>
+          diff --git a/Telegram/Telegram-iOS/Telegram.icon/Assets/Chat.svg b/Telegram/Telegram-iOS/Telegram.icon/Assets/Chat.svg
+          new file mode 100644
+          index 0000000..f85bf67
+          --- /dev/null
+          +++ b/Telegram/Telegram-iOS/Telegram.icon/Assets/Chat.svg
+          @@ -0,0 +1,3 @@
+          +<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+          +  <path fill="#fff" fill-rule="evenodd" d="M383 352h258c42 0 76 34 76 76v128c0 42-34 76-76 76H478l-104 72v-73c-38-4-67-36-67-75V428c0-42 34-76 76-76zm33 118a25 25 0 1 0 0 50 25 25 0 0 0 0-50zm96 0a25 25 0 1 0 0 50 25 25 0 0 0 0-50zm96 0a25 25 0 1 0 0 50 25 25 0 0 0 0-50z"/>
+          +</svg>
+          diff --git a/Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg b/Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg
+          deleted file mode 100644
+          index e475bcf..0000000
+          --- a/Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg
+          +++ /dev/null
+          @@ -1,7 +0,0 @@
+          -<?xml version="1.0" encoding="UTF-8"?>
+          -<svg width="1024px" height="1024px" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+          -    <title>Plane</title>
+          -    <g id="Plane" stroke="none" fill="none" fill-rule="nonzero">
+          -        <path d="M287.315632,507.666819 C406.984718,455.528898 486.782853,421.15639 526.710034,404.549294 C640.710251,357.13266 664.39852,348.895883 679.838202,348.621 C683.234017,348.56408 690.826804,349.405665 695.745092,353.396516 C699.897998,356.766313 701.040629,361.31843 701.587414,364.513367 C702.1342,367.708304 702.815079,374.986453 702.273832,380.673387 C696.09612,445.583141 669.36526,603.101997 655.766116,675.802034 C650.011808,706.564145 638.681397,716.878524 627.712247,717.887922 C603.873746,720.081578 585.77187,702.133777 562.683116,686.998808 C526.553773,663.315568 506.142993,648.572678 471.073211,625.462211 C430.544009,598.754068 456.817404,584.074808 479.914878,560.08479 C485.959597,553.806488 590.992581,458.270869 593.025497,449.604291 C593.279747,448.520391 593.515704,444.480123 591.115452,442.346714 C588.715199,440.213304 585.172634,440.942847 582.61622,441.52306 C578.99258,442.345492 521.275488,480.49435 409.464943,555.969631 C393.082138,567.219329 378.243103,572.700559 364.947836,572.413323 C350.290871,572.096667 322.096751,564.126052 301.137321,557.312967 C275.429726,548.956441 254.997841,544.538286 256.777,530.34632 C257.703696,522.954266 267.883239,515.394432 287.315632,507.666819 Z" id="Path-3" fill="#FFFFFF"></path>
+          -    </g>
+          -</svg>
+          \ No newline at end of file
+          diff --git a/Telegram/Telegram-iOS/Telegram.icon/icon.json b/Telegram/Telegram-iOS/Telegram.icon/icon.json
+          index b1143f6..92a9e5a 100644
+          --- a/Telegram/Telegram-iOS/Telegram.icon/icon.json
+          +++ b/Telegram/Telegram-iOS/Telegram.icon/icon.json
+          @@ -22,8 +22,8 @@
+                       }
+                     ],
+                     "glass" : true,
+          -          "image-name" : "Plane.svg",
+          -          "name" : "Plane",
+          +          "image-name" : "Chat.svg",
+          +          "name" : "Chat",
+                     "position-specializations" : [
+                       {
+                         "idiom" : "watchOS",
+          @@ -51,15 +51,15 @@
+                       {
+                         "value" : {
+                           "linear-gradient" : [
+          -                  "display-p3:0.21569,0.68627,0.89020,1.00000",
+          -                  "srgb:0.11373,0.57647,0.82353,1.00000"
+          +                  "srgb:0.25,0.67,0.55,1.0",
+          +                  "srgb:0.04,0.37,0.32,1.0"
+                           ]
+                         }
+                       },
+                       {
+                         "appearance" : "dark",
+                         "value" : {
+          -                "automatic-gradient" : "srgb:0.00000,0.47843,1.00000,1.00000"
+          +                "automatic-gradient" : "srgb:0.08,0.49,0.42,1.0"
+                         }
+                       }
+                     ],
+          diff --git a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
+          index 174276a..883e5fd 100644
+          --- a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
+          +++ b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
+          @@ -1,5 +1,5 @@
+           /* Localized versions of Info.plist keys */
+          -"CFBundleDisplayName" = "تيليجرام";
+          +"CFBundleDisplayName" = "Mint Chats";
+           "NSContactsUsageDescription" = "سيقوم تيليجرام برفع جهات الاتصال الخاصة بك باستمرار إلى خوادم التخزين السحابية ذات التشفير العالي لتتمكن من التواصل مع أصدقائك من خلال جميع أجهزتك.";
+           "NSLocationWhenInUseUsageDescription" = "عندما ترغب في مشاركة مكانك مع أصدقائك، تيليجرام يحتاج لصلاحيات لعرض الخريطة لهم.";
+           "NSLocationAlwaysAndWhenInUseUsageDescription" = "عندما تختار أن تشارك مكانك بشكل حي مع أصدقائك في المحادثة، يحتاج تيليجرام إلى الوصول لموقعك في الخلفية حتى بعد إغلاق تيليجرام خلال فترة المشاركة.";
+          diff --git a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
+          index b692e0a..571c163 100644
+          --- a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
+          +++ b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
+          @@ -1,5 +1,5 @@
+           /* Localized versions of Info.plist keys */
+          -"CFBundleDisplayName" = "텔레그램";
+          +"CFBundleDisplayName" = "Mint Chats";
+           "NSContactsUsageDescription" = "Telegram will continuously upload your contacts to its heavily encrypted cloud servers to let you connect with your friends across all your devices.";
+           "NSLocationWhenInUseUsageDescription" = "친구에게 회원님의 위치를 전송할 경우 위치를 지도에 표시하기 위해 텔레그램이 위치 정보에 접근할 수 있어야 합니다.";
+           "NSLocationAlwaysUsageDescription" = "친구에게 회원님의 위치를 전송할 경우 위치를 지도에 표시하기 위해 텔레그램이 위치 정보에 접근할 수 있어야 합니다. 애플워치에 위치 전송을 위해서도 필요합니다.";
+          diff --git a/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift b/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
+          index 2879e01..d7a4439 100644
+          --- a/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
+          +++ b/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
+          @@ -42,6 +42,8 @@ private final class ThemeSettingsControllerArguments {
+               let openStickersAndEmoji: () -> Void
+               let toggleSendWithCmdEnter: (Bool) -> Void
+               let toggleShowNextMediaOnTap: (Bool) -> Void
+          +    let applyMintTheme: () -> Void
+          +    let updateAdditionalChatSetting: (AdditionalChatSetting, Bool) -> Void
+               let selectAppIcon: (PresentationAppIcon) -> Void
+               let editTheme: (PresentationCloudTheme) -> Void
+               let themeContextAction: (Bool, PresentationThemeReference, ASDisplayNode, ContextGesture?) -> Void
+          @@ -64,6 +66,8 @@ private final class ThemeSettingsControllerArguments {
+                   openStickersAndEmoji: @escaping () -> Void,
+                   toggleSendWithCmdEnter: @escaping (Bool) -> Void,
+                   toggleShowNextMediaOnTap: @escaping (Bool) -> Void,
+          +        applyMintTheme: @escaping () -> Void,
+          +        updateAdditionalChatSetting: @escaping (AdditionalChatSetting, Bool) -> Void,
+                   selectAppIcon: @escaping (PresentationAppIcon) -> Void,
+                   editTheme: @escaping (PresentationCloudTheme) -> Void,
+                   themeContextAction: @escaping (Bool, PresentationThemeReference, ASDisplayNode, ContextGesture?) -> Void,
+          @@ -85,6 +89,8 @@ private final class ThemeSettingsControllerArguments {
+                   self.openStickersAndEmoji = openStickersAndEmoji
+                   self.toggleSendWithCmdEnter = toggleSendWithCmdEnter
+                   self.toggleShowNextMediaOnTap = toggleShowNextMediaOnTap
+          +        self.applyMintTheme = applyMintTheme
+          +        self.updateAdditionalChatSetting = updateAdditionalChatSetting
+                   self.selectAppIcon = selectAppIcon
+                   self.editTheme = editTheme
+                   self.themeContextAction = themeContextAction
+          @@ -92,6 +98,11 @@ private final class ThemeSettingsControllerArguments {
+               }
+           }
+           
+          +private enum AdditionalChatSetting: Int32 {
+          +    case hideBubbleTails
+          +    case hideKeyboardOnScroll
+          +}
+          +
+           private enum ThemeSettingsControllerSection: Int32 {
+               case chatPreview
+               case nightMode
+          @@ -99,6 +110,7 @@ private enum ThemeSettingsControllerSection: Int32 {
+               case icon
+               case powerSaving
+               case other
+          +    case additionalChatSettings
+           }
+           
+           public enum ThemeSettingsEntryTag: ItemListItemTag {
+          @@ -144,6 +156,9 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
+               case sendWithCmdEnter(PresentationTheme, String, Bool)
+               case showNextMediaOnTap(PresentationTheme, String, Bool)
+               case showNextMediaOnTapInfo(PresentationTheme, String)
+          +    case additionalChatHeader(PresentationTheme, String)
+          +    case mintTheme(PresentationTheme, String)
+          +    case additionalChatSwitch(PresentationTheme, AdditionalChatSetting, String, Bool)
+               
+               var section: ItemListSectionId {
+                   switch self {
+          @@ -159,6 +174,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
+                           return ThemeSettingsControllerSection.message.rawValue
+                       case .otherHeader, .sendWithCmdEnter, .showNextMediaOnTap, .showNextMediaOnTapInfo:
+                           return ThemeSettingsControllerSection.other.rawValue
+          +            case .additionalChatHeader, .mintTheme, .additionalChatSwitch:
+          +                return ThemeSettingsControllerSection.additionalChatSettings.rawValue
+                   }
+               }
+               
+          @@ -202,6 +219,12 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
+                       return 17
+                   case .showNextMediaOnTapInfo:
+                       return 18
+          +        case .additionalChatHeader:
+          +            return 19
+          +        case .mintTheme:
+          +            return 20
+          +        case let .additionalChatSwitch(_, setting, _, _):
+          +            return 21 + setting.rawValue
+                   }
+               }
+               
+          @@ -315,6 +338,21 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
+                           } else {
+                               return false
+                           }
+          +            case let .additionalChatHeader(theme, title):
+          +                if case let .additionalChatHeader(otherTheme, otherTitle) = rhs {
+          +                    return theme === otherTheme && title == otherTitle
+          +                }
+          +                return false
+          +            case let .mintTheme(theme, title):
+          +                if case let .mintTheme(otherTheme, otherTitle) = rhs {
+          +                    return theme === otherTheme && title == otherTitle
+          +                }
+          +                return false
+          +            case let .additionalChatSwitch(theme, setting, title, value):
+          +                if case let .additionalChatSwitch(otherTheme, otherSetting, otherTitle, otherValue) = rhs {
+          +                    return theme === otherTheme && setting == otherSetting && title == otherTitle && value == otherValue
+          +                }
+          +                return false
+                       case let .showNextMediaOnTapInfo(lhsTheme, lhsText):
+                           if case let .showNextMediaOnTapInfo(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                               return true
+          @@ -409,6 +447,14 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
+                           return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
+                               arguments.toggleShowNextMediaOnTap(value)
+                           }, tag: ThemeSettingsEntryTag.tapForNextMedia)
+          +            case let .additionalChatHeader(_, title):
+          +                return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
+          +            case let .mintTheme(_, title):
+          +                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, action: arguments.applyMintTheme)
+          +            case let .additionalChatSwitch(_, setting, title, value):
+          +                return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
+          +                    arguments.updateAdditionalChatSetting(setting, value)
+          +                })
+                       case let .showNextMediaOnTapInfo(_, text):
+                           return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+                   }
+          @@ -518,6 +564,12 @@ private func themeSettingsControllerEntries(
+               }
+               entries.append(.showNextMediaOnTap(presentationData.theme, strings.Appearance_ShowNextMediaOnTap, mediaSettings.showNextMediaOnTap))
+               entries.append(.showNextMediaOnTapInfo(presentationData.theme, strings.Appearance_ShowNextMediaOnTapInfo))
+          +
+          +    let isRussian = strings.primaryComponent.languageCode.lowercased().hasPrefix("ru")
+          +    entries.append(.additionalChatHeader(presentationData.theme, isRussian ? "НАСТРОЙКИ ЧАТОВ" : "CHAT SETTINGS"))
+          +    entries.append(.mintTheme(presentationData.theme, isRussian ? "Применить мятную тему" : "Apply mint theme"))
+          +    entries.append(.additionalChatSwitch(presentationData.theme, .hideBubbleTails, isRussian ? "Убрать хвостики сообщений" : "Hide message bubble tails", presentationThemeSettings.chatBubbleSettings.hideBubbleTails))
+          +    entries.append(.additionalChatSwitch(presentationData.theme, .hideKeyboardOnScroll, isRussian ? "Скрывать клавиатуру при прокрутке" : "Hide keyboard while scrolling", chatSettings.hideKeyboardOnScroll))
+               
+               return entries
+           }
+          @@ -662,6 +714,38 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
+                   let _ = updateMediaDisplaySettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+                       return current.withUpdatedShowNextMediaOnTap(value)
+                   }).start()
+          +    }, applyMintTheme: {
+          +        let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+          +            var updated = current
+          +            let dayTheme = PresentationThemeReference.builtin(.day)
+          +            let nightTheme = PresentationThemeReference.builtin(.nightAccent)
+          +            let dayColor = PresentationThemeAccentColor(index: 78100, baseColor: .custom, accentColor: 0x167568, bubbleColors: [0xd4f2e7, 0xc3eadd])
+          +            let nightColor = PresentationThemeAccentColor(index: 78101, baseColor: .custom, accentColor: 0x79dac1, bubbleColors: [0x24584f, 0x1d463f])
+          +
+          +            updated.chatBubbleSettings.bubbleMode = true
+          +            updated.theme = dayTheme
+          +            updated.automaticThemeSwitchSetting.theme = nightTheme
+          +            updated.themeSpecificAccentColors[dayTheme.index] = dayColor
+          +            updated.themeSpecificAccentColors[nightTheme.index] = nightColor
+          +            updated.themeSpecificChatWallpapers[coloredThemeIndex(reference: dayTheme, accentColor: dayColor)] = .gradient(TelegramWallpaper.Gradient(id: nil, colors: [0xe8f5ef, 0xe9eff7], settings: WallpaperSettings()))
+          +            updated.themeSpecificChatWallpapers[coloredThemeIndex(reference: nightTheme, accentColor: nightColor)] = .gradient(TelegramWallpaper.Gradient(id: nil, colors: [0x0d1d1b, 0x131e2a], settings: WallpaperSettings()))
+          +            return updated
+          +        }).start()
+          +    }, updateAdditionalChatSetting: { setting, value in
+          +        switch setting {
+          +        case .hideBubbleTails:
+          +            let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+          +                var updated = current
+          +                updated.chatBubbleSettings.hideBubbleTails = value
+          +                return updated
+          +            }).start()
+          +        case .hideKeyboardOnScroll:
+          +            let _ = updateChatSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
+          +                var updated = current
+          +                updated.hideKeyboardOnScroll = value
+          +                return updated
+          +            }).start()
+          +        }
+               }, selectAppIcon: { icon in
+                   let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+                   |> deliverOnMainQueue).start(next: { peer in
+          diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
+          index 48fb69e..3782efe 100644
+          --- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
+          +++ b/submodules/TelegramPresentationData/Sources/PresentationData.swift
+          @@ -86,7 +86,7 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
+               
+               /// The corners the app's presentation data takes from the stored settings.
+               public init(settings: PresentationChatBubbleSettings) {
+          -        self.init(mainRadius: CGFloat(settings.mainRadius), auxiliaryRadius: CGFloat(settings.auxiliaryRadius), mergeBubbleCorners: settings.mergeBubbleCorners, bubbleMode: settings.bubbleMode, serifMessageText: settings.serifMessageFont)
+          +        self.init(mainRadius: CGFloat(settings.mainRadius), auxiliaryRadius: CGFloat(settings.auxiliaryRadius), mergeBubbleCorners: settings.mergeBubbleCorners, hasTails: !settings.hideBubbleTails, bubbleMode: settings.bubbleMode, serifMessageText: settings.serifMessageFont)
+               }
+           }
+           
+          diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+          index bacb57f..60d1e27 100644
+          --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+          +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+          @@ -5676,6 +5676,22 @@ extension ChatControllerImpl {
+                       }
+                   }
+                   
+          +        historyNode.beganUserDragging = { [weak self] in
+          +            guard let self,
+          +                  self.context.sharedContext.currentChatSettings.with({ $0.hideKeyboardOnScroll }),
+          +                  self.presentationInterfaceState.search == nil,
+          +                  case .text = self.presentationInterfaceState.inputMode else {
+          +                return
+          +            }
+          +            self.chatDisplayNode.historyNode.addAfterTransactionsCompleted { [weak self] in
+          +                guard let self,
+          +                      case .text = self.presentationInterfaceState.inputMode else {
+          +                    return
+          +                }
+          +                self.chatDisplayNode.dismissInput()
+          +            }
+          +        }
+          +
+                   historyNode.beganDragging = { [weak self] in
+                       guard let self else {
+                           return
+          diff --git a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+          index 8ca5944..6eb2d04 100644
+          --- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+          +++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+          @@ -673,6 +673,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+               var scrolledToIndex: ((MessageHistoryScrollToSubject, Bool) -> Void)?
+               var scrolledToSomeIndex: (() -> Void)?
+               var beganDragging: (() -> Void)?
+          +    var beganUserDragging: (() -> Void)?
+               
+               private let hasVisiblePlayableItemNodesPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+               var hasVisiblePlayableItemNodes: Signal<Bool, NoError> {
+          @@ -1459,6 +1460,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+                       self.isInteractivelyScrollingPromise.set(true)
+                       //self.pinToTopStableId = nil
+                       self.beganDragging?()
+          +            self.beganUserDragging?()
+                   }
+           
+                   self.endedInteractiveDragging = { [weak self] _ in
+          diff --git a/submodules/TelegramUIPreferences/Sources/ChatSettings.swift b/submodules/TelegramUIPreferences/Sources/ChatSettings.swift
+          index a6cfee2..9550088 100644
+          --- a/submodules/TelegramUIPreferences/Sources/ChatSettings.swift
+          +++ b/submodules/TelegramUIPreferences/Sources/ChatSettings.swift
+          @@ -4,33 +4,35 @@ import SwiftSignalKit
+           
+           public struct ChatSettings: Codable, Equatable {
+               public let sendWithCmdEnter: Bool
+          +    public var hideKeyboardOnScroll: Bool
+               
+               public static var defaultSettings: ChatSettings {
+                   return ChatSettings(sendWithCmdEnter: false)
+               }
+               
+          -    public init(sendWithCmdEnter: Bool) {
+          +    public init(sendWithCmdEnter: Bool, hideKeyboardOnScroll: Bool = false) {
+                   self.sendWithCmdEnter = sendWithCmdEnter
+          +        self.hideKeyboardOnScroll = hideKeyboardOnScroll
+               }
+               
+               public init(from decoder: Decoder) throws {
+                   let container = try decoder.container(keyedBy: StringCodingKey.self)
+           
+                   self.sendWithCmdEnter = (try container.decode(Int32.self, forKey: "sendWithCmdEnter")) != 0
+          +        self.hideKeyboardOnScroll = (try container.decodeIfPresent(Int32.self, forKey: "hideKeyboardOnScroll") ?? 0) != 0
+               }
+               
+               public func encode(to encoder: Encoder) throws {
+                   var container = encoder.container(keyedBy: StringCodingKey.self)
+           
+                   try container.encode((self.sendWithCmdEnter ? 1 : 0) as Int32, forKey: "sendWithCmdEnter")
+          -    }
+          -    
+          -    public static func ==(lhs: ChatSettings, rhs: ChatSettings) -> Bool {
+          -        return lhs.sendWithCmdEnter == rhs.sendWithCmdEnter
+          +        if self.hideKeyboardOnScroll {
+          +            try container.encode(1 as Int32, forKey: "hideKeyboardOnScroll")
+          +        }
+               }
+               
+               public func withUpdatedSendWithCmdEnter(_ sendWithCmdEnter: Bool) -> ChatSettings {
+          -        return ChatSettings(sendWithCmdEnter: sendWithCmdEnter)
+          +        return ChatSettings(sendWithCmdEnter: sendWithCmdEnter, hideKeyboardOnScroll: self.hideKeyboardOnScroll)
+               }
+           }
+           
+          diff --git a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
+          index ff7b0c8..c84f844 100644
+          --- a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
+          +++ b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
+          @@ -567,6 +567,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+               public var mainRadius: Int32
+               public var auxiliaryRadius: Int32
+               public var mergeBubbleCorners: Bool
+          +    public var hideBubbleTails: Bool = false
+               // The bubble-free mode and its own theme choices (nil: Neutral, or Neutral Night after a dark bubbles theme; Neutral
+               // Night at night). Older builds never read these keys; read and write the choices through
+               // `PresentationThemeSettings.currentModeTheme` / `currentModeAutomaticThemeSwitchSetting`.
+          @@ -594,6 +595,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+                   self.mainRadius = try container.decodeIfPresent(Int32.self, forKey: "mainRadius") ?? 16
+                   self.auxiliaryRadius = try container.decodeIfPresent(Int32.self, forKey: "auxiliaryRadius") ?? 8
+                   self.mergeBubbleCorners = (try container.decodeIfPresent(Int32.self, forKey: "mergeBubbleCorners") ?? 1) != 0
+          +        self.hideBubbleTails = (try container.decodeIfPresent(Int32.self, forKey: "hideBubbleTails") ?? 0) != 0
+                   self.bubbleMode = (try container.decodeIfPresent(Int32.self, forKey: "bubbleMode") ?? 1) != 0
+                   if let themeData = try container.decodeIfPresent(EngineAdaptedPostboxDecoder.RawObjectData.self, forKey: "bubblelessTheme") {
+                       self.bubblelessTheme = PresentationThemeReference(decoder: EnginePostboxDecoder(buffer: EngineMemoryBuffer(data: themeData.data)))
+          @@ -614,6 +616,9 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
+                   try container.encode(self.mainRadius, forKey: "mainRadius")
+                   try container.encode(self.auxiliaryRadius, forKey: "auxiliaryRadius")
+                   try container.encode((self.mergeBubbleCorners ? 1 : 0) as Int32, forKey: "mergeBubbleCorners")
+          +        if self.hideBubbleTails {
+          +            try container.encode(1 as Int32, forKey: "hideBubbleTails")
+          +        }
+                   // Written only when they differ from the defaults, so that with bubbles on the stored bytes stay what they were
+                   // before the bubble-free mode existed.
+                   if !self.bubbleMode {
+          MINT_IOS_PATCH
+      - name: Build unsigned device IPA
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: python3 build.py
+      - name: Keep IPA for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mint-Chats-iPhone
+          path: dist/Mint-Chats.ipa
+          if-no-files-found: error
