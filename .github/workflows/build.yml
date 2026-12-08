@@ -555,9 +555,42 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: python3 build.py
-      - name: Keep IPA for download
+      - name: Encrypt IPA for private delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/mint-delivery.pem" <<'MINT_DELIVERY_CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEKTCCApGgAwIBAgIUOQfO24n/cryyoJ8zV0i8lwcaw+cwDQYJKoZIhvcNAQEL
+          BQAwJDEiMCAGA1UEAwwZTWludCBDaGF0cyBidWlsZCBkZWxpdmVyeTAeFw0yNjEy
+          MDgyMDUyMjlaFw0yNzA2MDYyMDUyMjlaMCQxIjAgBgNVBAMMGU1pbnQgQ2hhdHMg
+          YnVpbGQgZGVsaXZlcnkwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC6
+          LshTkspzbuBUjS6XRLZ3F8I2SM3H4ORlIYeAQadfDMPCKbRP0X6iVjGM9ya+ZPjK
+          TakqstNMCPvtYpJ9QGeaCA8ncv8EU8zt9e4uv+qPjlnLlq0zHoiUD26XylXFJ4to
+          7wkmZN8DbFXPrpTYG4B/ob0rCyihFwU9IcWOC9vigp8BIo5Np85VRmBzVPyNr/wJ
+          FwCwvDQHFL8VosDMHszM93XvgmaqWTMoEiyNdrhzd1as9149SRiyLnliB+78LbKq
+          y19sPeU06UUHEPvVhUldoiPyQAFWhZ32zztsx8+QAOdtb1qT/PuMbbDAhN/e6H79
+          2snMV54vRTRgaXWz9uPPjOz5uYpov6JjoM3Sex3rI4sXETlMllqNY+kKsUYWfCY+
+          2N8/zt3/RUNre4mqZqL2k8zr3BVuGveK+zSTZhN34zeiYkHsqs1GQBhLm/I3zI5L
+          Ha2KSKvDc8FftErkjTijrzAZp0/XATPFBqRzXmeAWNQ2ELf415mgkZfejZcb5lMC
+          AwEAAaNTMFEwHQYDVR0OBBYEFKwYkWLkKGDdOFczCIciUqfXs1EmMB8GA1UdIwQY
+          MBaAFKwYkWLkKGDdOFczCIciUqfXs1EmMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
+          hvcNAQELBQADggGBAFEDKjiQN0MBiiA4BhA/THH/OaJkG3qayi0z8CYfhNXQVMI9
+          n7GGbASm/JBuUppo1MsWN+444nryK6IK5w6ijh7eSmbSezwnCrc8psjG/JQJGUce
+          dAfCdWHFYoekz0Ty3qsG6kBF3P/iRbRwKp7JYalontDSztvvdMeUNj/T96JTorm7
+          eHv6MukgHFJJyAfxLAelBMKyAewRQxtyd5WJJw4eKYdlOSUmamSBeNqHngJ58ur0
+          pxP061cCrbvzsnTo+oZAk8e0J5wFHmrS3/jTv2N3VZeockU5GBIp+aRV+HE3JrXV
+          r0fbguM8KMB0FfsiROo03UcEe2CULEsfF2X9h/Aiyl6/mcKH+Q+yHZL3QoGs/zeg
+          xsZBFPzLoVY1JsLL8ceHMb4evU270Q9deaSQOvjJljDtB0KjfZ51j3c+FyAH0nK7
+          AqPeQT0AMrnJQE6d273bDtRmLSq1SgKWbAsHEGSa5BLRbTYZpaBb9c8RDAAwApWF
+          +ncH1/N3nICPK3fYRg==
+          -----END CERTIFICATE-----
+          MINT_DELIVERY_CERT
+          openssl smime -encrypt -binary -aes256 -in dist/Mint-Chats.ipa -outform DER -out dist/Mint-Chats.ipa.der "$RUNNER_TEMP/mint-delivery.pem"
+      - name: Keep encrypted IPA for download
         uses: actions/upload-artifact@v4
         with:
-          name: Mint-Chats-iPhone
-          path: dist/Mint-Chats.ipa
+          name: Mint-Chats-iPhone-encrypted
+          path: dist/Mint-Chats.ipa.der
+          retention-days: 7
           if-no-files-found: error
