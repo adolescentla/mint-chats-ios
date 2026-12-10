@@ -150,7 +150,7 @@ jobs:
           MINT_BUILD_PY
           cat > telegram-ios.patch <<'MINT_IOS_PATCH'
           diff --git a/Telegram/BUILD b/Telegram/BUILD
-          index 5092781..71954f1 100644
+          index 50927814..71954f19 100644
           --- a/Telegram/BUILD
           +++ b/Telegram/BUILD
           @@ -1803,7 +1803,7 @@ plist_fragment(
@@ -164,7 +164,7 @@ jobs:
                <key>CFBundleName</key>
           diff --git a/Telegram/Telegram-iOS/Telegram.icon/Assets/Chat.svg b/Telegram/Telegram-iOS/Telegram.icon/Assets/Chat.svg
           new file mode 100644
-          index 0000000..8dc2f6c
+          index 00000000..8dc2f6cd
           --- /dev/null
           +++ b/Telegram/Telegram-iOS/Telegram.icon/Assets/Chat.svg
           @@ -0,0 +1,3 @@
@@ -173,7 +173,7 @@ jobs:
           +</svg>
           diff --git a/Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg b/Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg
           deleted file mode 100644
-          index e475bcf..0000000
+          index e475bcfd..00000000
           --- a/Telegram/Telegram-iOS/Telegram.icon/Assets/Plane.svg
           +++ /dev/null
           @@ -1,7 +0,0 @@
@@ -186,7 +186,7 @@ jobs:
           -</svg>
           \ No newline at end of file
           diff --git a/Telegram/Telegram-iOS/Telegram.icon/icon.json b/Telegram/Telegram-iOS/Telegram.icon/icon.json
-          index b1143f6..1b3adbe 100644
+          index b1143f63..1b3adbeb 100644
           --- a/Telegram/Telegram-iOS/Telegram.icon/icon.json
           +++ b/Telegram/Telegram-iOS/Telegram.icon/icon.json
           @@ -22,8 +22,8 @@
@@ -220,7 +220,7 @@ jobs:
                        }
                      ],
           diff --git a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
-          index 174276a..8def3c8 100644
+          index 174276a9..8def3c85 100644
           --- a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
           +++ b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
           @@ -1,5 +1,5 @@
@@ -231,7 +231,7 @@ jobs:
            "NSLocationWhenInUseUsageDescription" = "عندما ترغب في مشاركة مكانك مع أصدقائك، تيليجرام يحتاج لصلاحيات لعرض الخريطة لهم.";
            "NSLocationAlwaysAndWhenInUseUsageDescription" = "عندما تختار أن تشارك مكانك بشكل حي مع أصدقائك في المحادثة، يحتاج تيليجرام إلى الوصول لموقعك في الخلفية حتى بعد إغلاق تيليجرام خلال فترة المشاركة.";
           diff --git a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
-          index b692e0a..7f6b30b 100644
+          index b692e0af..7f6b30b6 100644
           --- a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
           +++ b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
           @@ -1,5 +1,5 @@
@@ -242,7 +242,7 @@ jobs:
            "NSLocationWhenInUseUsageDescription" = "친구에게 회원님의 위치를 전송할 경우 위치를 지도에 표시하기 위해 텔레그램이 위치 정보에 접근할 수 있어야 합니다.";
            "NSLocationAlwaysUsageDescription" = "친구에게 회원님의 위치를 전송할 경우 위치를 지도에 표시하기 위해 텔레그램이 위치 정보에 접근할 수 있어야 합니다. 애플워치에 위치 전송을 위해서도 필요합니다.";
           diff --git a/submodules/PasscodeCore/Sources/Passcode.swift b/submodules/PasscodeCore/Sources/Passcode.swift
-          index 549dd26..85c5034 100644
+          index 549dd26c..85c5034e 100644
           --- a/submodules/PasscodeCore/Sources/Passcode.swift
           +++ b/submodules/PasscodeCore/Sources/Passcode.swift
           @@ -14,12 +14,14 @@ public struct PasscodeConfiguration: Equatable, Sendable {
@@ -286,7 +286,7 @@ jobs:
                    return query
                }
           diff --git a/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift b/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
-          index 2879e01..d7a4439 100644
+          index 2879e01f..d7a4439c 100644
           --- a/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
           +++ b/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
           @@ -42,6 +42,8 @@ private final class ThemeSettingsControllerArguments {
@@ -458,7 +458,7 @@ jobs:
                    let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
                    |> deliverOnMainQueue).start(next: { peer in
           diff --git a/submodules/TelegramPresentationData/Sources/PresentationData.swift b/submodules/TelegramPresentationData/Sources/PresentationData.swift
-          index 48fb69e..3782efe 100644
+          index 48fb69ed..3782efe3 100644
           --- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
           +++ b/submodules/TelegramPresentationData/Sources/PresentationData.swift
           @@ -86,7 +86,7 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
@@ -471,7 +471,7 @@ jobs:
            }
            
           diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-          index 6444271..502b2f7 100644
+          index 6444271d..f6da05fe 100644
           --- a/submodules/TelegramUI/Sources/AppDelegate.swift
           +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
           @@ -308,7 +308,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
@@ -515,19 +515,29 @@ jobs:
                        self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
                        return true
                    }
-          @@ -717,8 +727,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+          @@ -717,7 +727,19 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                    } else {
                        rootPath = rootPathForBasePath(appGroupUrl.path)
                    }
           -        if !isUITest {
-          -            performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
-          +        if !isUITest, let sharedContainerUrl {
-          +            performAppGroupUpgrades(appGroupPath: sharedContainerUrl.path, rootPath: rootPath)
+          +        if sharedContainerUrl == nil {
+          +            var privateDataUrl = URL(fileURLWithPath: rootPath, isDirectory: true)
+          +            do {
+          +                try FileManager.default.createDirectory(at: privateDataUrl, withIntermediateDirectories: true)
+          +            } catch {
+          +                NSLog("Unable to create the app's private data directory: %@", String(describing: error))
+          +                self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Could not open app storage.", preferredStyle: .alert))
+          +                return true
+          +            }
+          +            var resourceValues = URLResourceValues()
+          +            resourceValues.isExcludedFromBackup = true
+          +            try? privateDataUrl.setResourceValues(resourceValues)
+          +        } else if !isUITest {
+                       performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
                    }
                    
-                   let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
           diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
-          index bacb57f..60d1e27 100644
+          index bacb57f8..60d1e271 100644
           --- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
           +++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
           @@ -5676,6 +5676,22 @@ extension ChatControllerImpl {
@@ -554,7 +564,7 @@ jobs:
                        guard let self else {
                            return
           diff --git a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
-          index 8ca5944..6eb2d04 100644
+          index 8ca5944c..6eb2d049 100644
           --- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
           +++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
           @@ -673,6 +673,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
@@ -574,7 +584,7 @@ jobs:
            
                    self.endedInteractiveDragging = { [weak self] _ in
           diff --git a/submodules/TelegramUIPreferences/Sources/ChatSettings.swift b/submodules/TelegramUIPreferences/Sources/ChatSettings.swift
-          index a6cfee2..9550088 100644
+          index a6cfee2e..95500882 100644
           --- a/submodules/TelegramUIPreferences/Sources/ChatSettings.swift
           +++ b/submodules/TelegramUIPreferences/Sources/ChatSettings.swift
           @@ -4,33 +4,35 @@ import SwiftSignalKit
@@ -620,7 +630,7 @@ jobs:
            }
            
           diff --git a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
-          index ff7b0c8..c84f844 100644
+          index ff7b0c82..c84f8447 100644
           --- a/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
           +++ b/submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift
           @@ -567,6 +567,7 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
